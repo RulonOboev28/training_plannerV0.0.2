@@ -35,12 +35,21 @@ hiddenimports = pyqt_hiddenimports + [
     "core.paths",
     "core.geometry",
     "core.aggregates",
+    "core.calendar_map",
+    "core.date_cascade",
+    "core.action_journal",
+    "core.publish_pack",
+    "core.roster_sync",
+    "core.cloud_sync",
+    "core.demo_la_week",
     "ui.main_window",
     "ui.canvas.viewport",
     "ui.canvas.nodes",
     "ui.canvas.connections",
     "ui.panels.library_panel",
     "ui.panels.properties_panel",
+    "ui.panels.athletes_panel",
+    "ui.dialogs.server_sync_dialog",
 ]
 
 a = Analysis(

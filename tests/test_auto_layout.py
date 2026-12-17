@@ -103,6 +103,17 @@ def test_first_exercise_starts_at_top(canvas):
     assert ordered[0].pos_x == 0.0
 
 
+def test_load_preserves_column_positions_for_autosave(canvas):
+    plan, workout, exercises = _make_plan(4)
+    canvas.load_plan(plan)
+    canvas.auto_layout()
+    saved = [(ex.pos_x, ex.pos_y) for ex in exercises]
+    canvas.load_plan(plan)
+    for ex, (px, py) in zip(exercises, saved):
+        assert ex.pos_x == px
+        assert ex.pos_y == py
+
+
 def test_auto_layout_wrap_connection_kind(canvas):
     plan, workout, exercises = _make_plan(4)
     for i, ex in enumerate(exercises):

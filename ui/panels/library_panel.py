@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 
 from core import library_store
 from core.models import HierarchyLevel, LEVEL_ITEM_NAMES, LEVEL_NAMES, make_element
+from ui.panels.athletes_panel import AthletesPanel
 
 MIME_TEMPLATE = "application/x-training-template"
 
@@ -173,8 +174,10 @@ class LibraryPanel(QFrame):
         self.tree.itemDoubleClicked.connect(self._on_tree_double_click)
         self.tab_presets = _PresetList()
         self.tab_presets.itemDoubleClicked.connect(self._on_preset_double_click)
+        self.athletes_panel = AthletesPanel()
         self.tabs.addTab(self.tree, "Мои коллекции")
         self.tabs.addTab(self.tab_presets, "Пресеты")
+        self.tabs.addTab(self.athletes_panel, "Группа")
         root.addWidget(self.tabs, 1)
 
         self.btn_add_empty = QPushButton("＋  Пустой элемент")
@@ -257,6 +260,9 @@ class LibraryPanel(QFrame):
     def _filter(self, text: str) -> None:
         text = text.lower()
         widget = self.tabs.currentWidget()
+        if widget is self.athletes_panel:
+            self.athletes_panel.apply_filter(text)
+            return
         if widget is self.tree:
             for i in range(self.tree.topLevelItemCount()):
                 head = self.tree.topLevelItem(i)

@@ -4,17 +4,24 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QInputDialog,
     QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSlider, QSplitter,
     QStatusBar, QToolBar, QVBoxLayout, QWidget, QStackedWidget,
 )
 
+import json
+
 from core import database, exporting, library_store
+from core.cloud_sync import CloudSyncError, fetch_roster_sync, publish_plan_pack
+from core.demo_la_week import build_demo_la_week_plan
+from core.publish_pack import build_publish_payload
+from core.roster_sync import merge_roster_into_plan
+from ui.dialogs.server_sync_dialog import ServerSyncDialog, load_sync_settings
 from core.paths import resource_path
 from core.models import (
-    AnnualPlan, HierarchyLevel, LEVEL_ITEM_NAMES, LEVEL_NAMES, Macrocycle,
+    AnnualPlan, Exercise, HierarchyLevel, LEVEL_ITEM_NAMES, LEVEL_NAMES, Macrocycle,
     Mesocycle, Microcycle, TrainingPlan, Workout,
 )
 from ui.canvas import nodes
@@ -57,6 +64,7 @@ class MainWindow(QMainWindow):
         self.right_stack.addWidget(self.properties)
         self.right_stack.addWidget(self.filters)
 
+        self._build_menubar()
         self._build_toolbar()
         self._build_layout()
         self._build_statusbar()
@@ -64,6 +72,28 @@ class MainWindow(QMainWindow):
         self._apply_theme(self.theme)
 
         self._load_initial_plan()
+        self._roster_sync_timer = QTimer(self)
+        self._roster_sync_timer.setInterval(90_000)
+        self._roster_sync_timer.timeout.connect(
+            lambda: self._sync_roster_from_server(silent=True)
+        )
+        self._roster_sync_timer.start()
+        QTimer.singleShot(2500, lambda: self._sync_roster_from_server(silent=True))
+
+    def _build_menubar(self) -> None:
+        file_menu = self.menuBar().addMenu("Файл")
+        file_menu.addAction("Экспорт пакета для сайта (JSON)…", self._export_publish_pack)
+        file_menu.addAction("Состав группы с сервера (JSON)…", self._import_roster_sync)
+        file_menu.addSeparator()
+        file_menu.addAction("Пример: неделя ЛА (12–18.10.2026)", self._load_demo_la_week)
+
+        server_menu = self.menuBar().addMenu("Сервер")
+        server_menu.addAction("Настройки синхронизации…", self._open_server_sync_settings)
+        server_menu.addAction(
+            "Синхронизировать состав сейчас",
+            lambda: self._sync_roster_from_server(silent=False),
+        )
+        server_menu.addAction("Опубликовать план на сервер", self._publish_plan_to_server)
 
     # ──────────────────────────────────────────────────────────────────
     def _build_layout(self) -> None:
@@ -115,6 +145,9 @@ class MainWindow(QMainWindow):
         export_menu = QMenu(self.btn_export)
         export_menu.addAction("План в файл (.tplan)", self._export_plan)
         export_menu.addAction("Открыть план из файла...", self._import_plan)
+        export_menu.addAction("Пакет для сайта (JSON)…", self._export_publish_pack)
+        export_menu.addAction("Состав группы с сервера (JSON)…", self._import_roster_sync)
+        export_menu.addAction("Опубликовать план на сервер", self._publish_plan_to_server)
         export_menu.addSeparator()
         export_menu.addAction("Полотно в PNG", self._export_png)
         export_menu.addAction("Полотно в PDF", self._export_pdf)
@@ -201,6 +234,9 @@ class MainWindow(QMainWindow):
 
         self.library.request_add.connect(self._on_request_add)
 
+        self.library.athletes_panel.bind_canvas(self.canvas)
+        self.library.athletes_panel.roster_changed.connect(self._on_athletes_changed)
+
     # ──────────────────────────────────────────────────────────────────
     def _load_initial_plan(self) -> None:
         plan = database.load_autosave()
@@ -210,6 +246,7 @@ class MainWindow(QMainWindow):
         else:
             self.status.showMessage("Восстановлена прошлая сессия")
         self.canvas.load_plan(plan)
+        self.library.athletes_panel.reload()
         self._update_level_label()
         self._on_history_changed()
         self._mark_saved()
@@ -263,6 +300,7 @@ class MainWindow(QMainWindow):
     def _on_history_changed(self) -> None:
         self.btn_undo.setEnabled(self.canvas.can_undo())
         self.btn_redo.setEnabled(self.canvas.can_redo())
+        self.library.athletes_panel.reload()
 
     def _on_plan_changed(self) -> None:
         database.save_autosave(self.canvas.plan)
@@ -274,6 +312,14 @@ class MainWindow(QMainWindow):
         database.save_autosave(self.canvas.plan)
         self.calendar.refresh_if_open()
         self._mark_saved()
+
+    def _on_athletes_changed(self) -> None:
+        self.canvas.commit_state(("athletes", None))
+        database.save_autosave(self.canvas.plan)
+        self._mark_saved()
+        self.status.showMessage("Список спортсменов обновлён")
+        if isinstance(self.properties.element, Exercise):
+            self.properties.set_element(self.properties.element)
 
     def _mark_saved(self) -> None:
         self.save_label.setText("Сохранено • " + datetime.now().strftime("%H:%M:%S"))
@@ -321,6 +367,7 @@ class MainWindow(QMainWindow):
         ) == QMessageBox.StandardButton.Yes:
             self.canvas.load_plan(build_scaffold_plan())
             database.save_autosave(self.canvas.plan)
+            self.library.athletes_panel.reload()
             self._update_level_label()
             self._on_history_changed()
             self.status.showMessage("Создан новый план")
@@ -360,6 +407,7 @@ class MainWindow(QMainWindow):
 
     def _load_plan(self, plan: TrainingPlan, message: str) -> None:
         self.canvas.load_plan(plan)
+        self.library.athletes_panel.reload()
         database.save_autosave(self.canvas.plan)
         self._update_level_label()
         self._on_history_changed()
@@ -377,6 +425,144 @@ class MainWindow(QMainWindow):
         if path:
             database.export_plan(path, self.canvas.plan)
             self.status.showMessage(f"Экспортировано: {path}")
+
+    def _export_publish_pack(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Экспорт пакета для сайта",
+            "publish_pack.json",
+            "JSON (*.json)",
+        )
+        if not path:
+            return
+        payload = build_publish_payload(self.canvas.plan)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        n_athletes = len(payload.get("athletes", []))
+        self.status.showMessage(
+            f"Пакет для сайта сохранён: {path} ({n_athletes} спортсменов)")
+
+    def _load_demo_la_week(self) -> None:
+        reply = QMessageBox.question(
+            self,
+            "Пример плана",
+            "Загрузить демо-план на неделю 12–18.10.2026?\n"
+            "Текущий план в окне будет заменён (автосохранение обновится).",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        plan = build_demo_la_week_plan()
+        self.canvas.load_plan(plan)
+        self.library.athletes_panel.reload()
+        database.save_autosave(plan)
+        self._on_history_changed()
+        self._mark_saved()
+        self.status.showMessage(
+            "Загружен пример: 7 дней, лёгкая атлетика; спортсmen login «sportsmen»"
+        )
+
+    def _open_server_sync_settings(self) -> None:
+        dialog = ServerSyncDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.status.showMessage("Настройки сервера сохранены")
+            self._sync_roster_from_server(silent=True)
+
+    def _sync_roster_from_server(self, silent: bool = False) -> None:
+        settings = load_sync_settings()
+        if not settings.value("auto_roster_sync", True, bool) and silent:
+            return
+        url = settings.value("server_url", "", str)
+        token = settings.value("coach_token", "", str)
+        if not url or not token:
+            if not silent:
+                QMessageBox.information(
+                    self,
+                    "Синхронизация",
+                    "Укажите адрес сервера и токен: меню «Сервер → Настройки синхронизации».",
+                )
+            return
+        try:
+            payload = fetch_roster_sync(url, token)
+        except CloudSyncError as exc:
+            if not silent:
+                QMessageBox.warning(self, "Синхронизация", str(exc))
+            return
+        version = int(payload.get("roster_version") or 0)
+        last = int(settings.value("roster_version", -1))
+        if silent and version == last:
+            return
+        try:
+            result = merge_roster_into_plan(self.canvas.plan, payload)
+        except ValueError as exc:
+            if not silent:
+                QMessageBox.warning(self, "Синхронизация", str(exc))
+            return
+        settings.setValue("roster_version", version)
+        if result.added_logins or result.updated_logins or version != last:
+            self.library.athletes_panel.reload()
+            self._on_athletes_changed()
+        msg = (
+            f"Состав с сервера (v{version}): "
+            f"новые — {', '.join(result.added_logins) or '—'}"
+        )
+        self.status.showMessage(msg)
+        if not silent and not result.added_logins and version == last:
+            QMessageBox.information(self, "Синхронизация", "Изменений состава нет.")
+
+    def _publish_plan_to_server(self) -> None:
+        settings = load_sync_settings()
+        url = settings.value("server_url", "", str)
+        token = settings.value("coach_token", "", str)
+        if not url or not token:
+            QMessageBox.information(
+                self,
+                "Публикация",
+                "Сначала настройте сервер и войдите как тренер.",
+            )
+            self._open_server_sync_settings()
+            return
+        payload = build_publish_payload(self.canvas.plan)
+        try:
+            resp = publish_plan_pack(url, token, payload)
+        except CloudSyncError as exc:
+            QMessageBox.warning(self, "Публикация", str(exc))
+            return
+        creds = resp.get("new_athlete_credentials") or []
+        extra = ""
+        if creds:
+            lines = [f"{c.get('login')}: {c.get('temp_password')}" for c in creds]
+            extra = "\n\nНовые временные пароли:\n" + "\n".join(lines)
+        QMessageBox.information(
+            self,
+            "Публикация",
+            f"План опубликован (версия {resp.get('version')}).{extra}",
+        )
+        self._sync_roster_from_server(silent=True)
+
+    def _import_roster_sync(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Состав группы с сервера",
+            "",
+            "JSON (*.json)",
+        )
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                payload = json.load(f)
+            result = merge_roster_into_plan(self.canvas.plan, payload)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            QMessageBox.warning(self, "Состав группы", str(exc))
+            return
+        self.library.athletes_panel.reload()
+        self._on_athletes_changed()
+        added = ", ".join(result.added_logins) or "—"
+        self.status.showMessage(
+            f"Состав обновлён (версия {payload.get('roster_version', '?')}): "
+            f"новые — {added}")
 
     def _import_plan(self) -> None:
         self._open_plan_from_file()

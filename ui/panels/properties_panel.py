@@ -1,13 +1,16 @@
 """Правая панель: параметры выбранного элемента (поля зависят от типа)."""
 from __future__ import annotations
 
-from typing import Optional, TYPE_CHECKING
+from typing import List, Optional, TYPE_CHECKING
 
 from PyQt6.QtCore import QDate, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QComboBox, QDateEdit, QDoubleSpinBox, QFormLayout, QFrame, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTextEdit, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFormLayout, QFrame, QLabel,
+    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabWidget, QTextEdit,
+    QVBoxLayout, QWidget,
 )
+
+from ui.dialogs.assignment_picker_dialog import AssignmentPickerDialog
 
 from core.calendar_map import element_date_info, format_display, format_iso, parse_iso_date
 from core.date_cascade import apply_manual_date, clear_manual_dates_in_subtree
@@ -196,6 +199,162 @@ class PropertiesPanel(QFrame):
 
         lay3 = self._group("Заметки")
         self._w["notes"] = self._text(lay3, ex.notes)
+        self._build_exercise_assignment(ex)
+
+    def _build_exercise_assignment(self, ex: Exercise) -> None:
+        lay = self._group("Для кого")
+        plan = self._canvas.plan if self._canvas else None
+        athletes = plan.athletes if plan else []
+        groups = plan.athlete_groups if plan else []
+
+        cb_all = QCheckBox("Вся группа")
+        cb_all.setChecked(ex.assigned_to_all)
+        lay.addRow(cb_all)
+        self._w["assigned_to_all"] = cb_all
+
+        if not athletes and not groups:
+            hint = QLabel("Добавьте спортсmenов и подгруппы во вкладке «Группа» слева.")
+            hint.setObjectName("hint")
+            hint.setWordWrap(True)
+            hint.setMinimumWidth(0)
+            lay.addRow(hint)
+            cb_all.toggled.connect(self._on_assignment_all_toggled)
+            return
+
+        tabs = QTabWidget()
+        tabs.setObjectName("assignment_tabs")
+        tabs.setDocumentMode(True)
+        btn_groups = None
+        btn_athletes = None
+
+        if groups:
+            g_page = QWidget()
+            g_lay = QVBoxLayout(g_page)
+            g_lay.setContentsMargins(10, 10, 10, 10)
+            g_lay.setSpacing(8)
+            groups_summary = QLabel()
+            groups_summary.setObjectName("hint")
+            groups_summary.setWordWrap(True)
+            self._w["groups_summary"] = groups_summary
+            btn_groups = QPushButton("Выбрать подгруппы…")
+            btn_groups.setObjectName("assignment_pick")
+            btn_groups.clicked.connect(lambda: self._pick_assignment_groups(ex))
+            g_lay.addWidget(groups_summary)
+            g_lay.addWidget(btn_groups)
+            g_lay.addStretch()
+            tabs.addTab(g_page, "Подгруппы")
+
+        if athletes:
+            a_page = QWidget()
+            a_lay = QVBoxLayout(a_page)
+            a_lay.setContentsMargins(10, 10, 10, 10)
+            a_lay.setSpacing(8)
+            athletes_summary = QLabel()
+            athletes_summary.setObjectName("hint")
+            athletes_summary.setWordWrap(True)
+            self._w["athletes_summary"] = athletes_summary
+            btn_athletes = QPushButton("Выбрать спортсmenов…")
+            btn_athletes.setObjectName("assignment_pick")
+            btn_athletes.clicked.connect(lambda: self._pick_assignment_athletes(ex))
+            a_lay.addWidget(athletes_summary)
+            a_lay.addWidget(btn_athletes)
+            a_lay.addStretch()
+            tabs.addTab(a_page, "Отдельно")
+
+        self._w["assignment_tabs"] = tabs
+        self._w["btn_pick_groups"] = btn_groups
+        self._w["btn_pick_athletes"] = btn_athletes
+        lay.addRow(tabs)
+
+        self._refresh_assignment_summaries(ex)
+        self._set_assignment_pickers_enabled(not ex.assigned_to_all)
+        cb_all.toggled.connect(self._on_assignment_all_toggled)
+
+    def _refresh_assignment_summaries(self, ex: Exercise) -> None:
+        plan = self._canvas.plan if self._canvas else None
+        if plan is None:
+            return
+        if "groups_summary" in self._w:
+            titles = [
+                g.title for g in plan.athlete_groups
+                if g.id in ex.assigned_group_ids
+            ]
+            if titles:
+                text = ", ".join(titles)
+            elif ex.assigned_to_all:
+                text = "Для всей группы — подгруппы не нужны"
+            else:
+                text = "Не выбрано"
+            self._w["groups_summary"].setText(text)
+        if "athletes_summary" in self._w:
+            names: List[str] = []
+            for aid in ex.assigned_athlete_ids:
+                athlete = plan.athlete_by_id(aid)
+                if athlete:
+                    names.append(athlete.display_name or athlete.login)
+            if names:
+                text = ", ".join(names)
+            elif ex.assigned_to_all:
+                text = "Для всей группы — отдельный выбор не нужен"
+            else:
+                text = "Не выбрано"
+            self._w["athletes_summary"].setText(text)
+
+    def _set_assignment_pickers_enabled(self, enabled: bool) -> None:
+        tabs = self._w.get("assignment_tabs")
+        if tabs is not None:
+            tabs.setEnabled(enabled)
+        for key in ("btn_pick_groups", "btn_pick_athletes"):
+            btn = self._w.get(key)
+            if btn is not None:
+                btn.setEnabled(enabled)
+
+    def _pick_assignment_groups(self, ex: Exercise) -> None:
+        plan = self._canvas.plan if self._canvas else None
+        if plan is None or ex.assigned_to_all:
+            return
+        items = [(g.id, g.title) for g in plan.athlete_groups]
+        dlg = AssignmentPickerDialog(
+            "Подгруппы для упражнения", items, ex.assigned_group_ids,
+            search_hint="Название подгруппы…", parent=self)
+        from PyQt6.QtWidgets import QDialog
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        ex.assigned_group_ids = dlg.selected_ids()
+        self._refresh_assignment_summaries(ex)
+        self.data_changed.emit(ex)
+
+    def _pick_assignment_athletes(self, ex: Exercise) -> None:
+        plan = self._canvas.plan if self._canvas else None
+        if plan is None or ex.assigned_to_all:
+            return
+        items = []
+        for athlete in plan.athletes:
+            label = athlete.display_name or athlete.login
+            if athlete.login and label != athlete.login:
+                label = f"{label} ({athlete.login})"
+            items.append((athlete.id, label))
+        dlg = AssignmentPickerDialog(
+            "Спортсmenы для упражнения", items, ex.assigned_athlete_ids,
+            search_hint="Имя или логин…", parent=self)
+        from PyQt6.QtWidgets import QDialog
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        ex.assigned_athlete_ids = dlg.selected_ids()
+        self._refresh_assignment_summaries(ex)
+        self.data_changed.emit(ex)
+
+    def _on_assignment_all_toggled(self, checked: bool) -> None:
+        if self._loading:
+            return
+        self._set_assignment_pickers_enabled(not checked)
+        if checked and isinstance(self.element, Exercise):
+            self.element.assigned_athlete_ids = []
+            self.element.assigned_group_ids = []
+            self._refresh_assignment_summaries(self.element)
+        self._commit()
 
     def _build_dates_section(self, el) -> None:
         if self._canvas is None:
@@ -450,6 +609,11 @@ class PropertiesPanel(QFrame):
             el.reps = w["reps"].value() if "reps" in w else 0
             el.rest_seconds = w["rest"].value() if "rest" in w else 0
             el.equipment = w["equipment"].text() if "equipment" in w else ""
+            if "assigned_to_all" in w:
+                el.assigned_to_all = w["assigned_to_all"].isChecked()
+                if el.assigned_to_all:
+                    el.assigned_athlete_ids = []
+                    el.assigned_group_ids = []
         elif isinstance(el, Workout):
             el.workout_type = _enum(ExerciseType, w["type"].currentText(), el.workout_type)
             el.duration_minutes = w["duration"].value()

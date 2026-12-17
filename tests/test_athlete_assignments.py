@@ -74,11 +74,56 @@ def test_legacy_tplan_without_athlete_fields():
         assert ex.assigned_to_all is True
 
 
+def test_plan_add_update_remove_athlete():
+    plan = _plan_with_exercises(
+        Exercise(title="X", assigned_to_all=False, assigned_athlete_ids=[]),
+    )
+    a = plan.add_athlete("Иван", "ivan")
+    assert a is not None
+    assert plan.add_athlete("Пётр", "ivan") is None
+    assert plan.update_athlete(a.id, "Иван Петров", "ivan_p")
+    assert plan.athlete_by_login("ivan_p").display_name == "Иван Петров"
+    ex = plan.annual.macrocycles[0].mesocycles[0].microcycles[0].workouts[0].exercises[0]
+    ex.assigned_athlete_ids = [a.id]
+    assert plan.remove_athlete(a.id) is True
+    assert ex.assigned_athlete_ids == []
+
+
 def test_workout_assignment_serializes():
     w = Workout(title="W", assigned_to_all=False, assigned_athlete_ids=["x"])
     d = w.to_dict()
     w2 = Workout.from_dict(d)
     assert w2.assigned_to_all is False
     assert w2.assigned_athlete_ids == ["x"]
-    assert w2.visible_to_athlete("x") is True
-    assert w2.visible_to_athlete("y") is False
+    plan = TrainingPlan()
+    plan.athletes = [AthleteProfile(id="x", login="x")]
+    assert w2.visible_to_athlete(plan, "x") is True
+    assert w2.visible_to_athlete(plan, "y") is False
+
+
+def test_add_athlete_to_group_keeps_other_groups():
+    plan = _plan_with_exercises()
+    g1 = plan.add_athlete_group("Бегуны")
+    g2 = plan.add_athlete_group("Метатели")
+    a = plan.add_athlete("Ярик", "yarik", group_ids=[g1.id])
+    assert plan.add_athlete_to_group(a.id, g2.id)
+    assert set(a.group_ids) == {g1.id, g2.id}
+
+
+def test_exercise_visible_via_athlete_group():
+    from core.models import AthleteGroup
+
+    g_long = AthleteGroup(id="g1", title="Длинные")
+    g_short = AthleteGroup(id="g2", title="Короткие")
+    a1 = AthleteProfile(id="a1", login="a1", group_ids=["g1"])
+    a2 = AthleteProfile(id="a2", login="a2", group_ids=["g2"])
+    plan = _plan_with_exercises(
+        Exercise(title="Общая", assigned_to_all=True),
+        Exercise(title="Длинная", assigned_to_all=False, assigned_group_ids=["g1"]),
+        Exercise(title="Короткая", assigned_to_all=False, assigned_group_ids=["g2"]),
+    )
+    plan.athletes = [a1, a2]
+    plan.athlete_groups = [g_long, g_short]
+
+    assert {e.title for e in exercises_for_athlete(plan, "a1")} == {"Общая", "Длинная"}
+    assert {e.title for e in exercises_for_athlete(plan, "a2")} == {"Общая", "Короткая"}

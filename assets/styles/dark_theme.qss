@@ -87,6 +87,74 @@ QFrame#group {
     border-radius: 10px;
 }
 
+QTabWidget#assignment_tabs::pane {
+    background-color: #140b34;
+    border: 1px solid #2a2f6a;
+    border-radius: 10px;
+    top: -1px;
+    padding: 4px;
+}
+
+QTabWidget#assignment_tabs QTabBar::tab {
+    background-color: #1a1040;
+    color: #9a92c8;
+    border: 1px solid #2a2f6a;
+    border-bottom: none;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding: 6px 16px;
+    margin-right: 4px;
+}
+
+QTabWidget#assignment_tabs QTabBar::tab:selected {
+    background-color: #140b34;
+    color: #d4cef8;
+}
+
+QTabWidget#assignment_tabs QTabBar::tab:!selected {
+    margin-top: 2px;
+}
+
+QPushButton#assignment_pick {
+    background-color: #1e1448;
+    color: #c8c0f0;
+    border: 1px solid #3d3580;
+    border-radius: 8px;
+    padding: 8px 12px;
+    text-align: left;
+}
+
+QPushButton#assignment_pick:hover {
+    background-color: #2a1c62;
+    border-color: #5248a0;
+}
+
+QPushButton#assignment_pick:disabled {
+    color: #6a6490;
+    background-color: #120a28;
+}
+
+QListWidget#assignment_picker_list {
+    background-color: #140b34;
+    border: 1px solid #2a2f6a;
+    border-radius: 8px;
+    color: #d0cae8;
+    outline: none;
+}
+
+QListWidget#assignment_picker_list::item {
+    padding: 6px 8px;
+    border-radius: 6px;
+}
+
+QListWidget#assignment_picker_list::item:hover {
+    background-color: #221850;
+}
+
+QListWidget#assignment_picker_list::item:selected {
+    background-color: #2a1c62;
+}
+
 QFrame#properties_panel QLineEdit,
 QFrame#properties_panel QDateEdit,
 QFrame#properties_panel QSpinBox,

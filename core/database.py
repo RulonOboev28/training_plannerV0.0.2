@@ -9,7 +9,19 @@ from typing import List, Optional, Tuple
 
 from core.models import TrainingPlan
 
-DATA_DIR = Path.home() / ".training_constructor"
+
+def _default_data_dir() -> Path:
+    """В exe — папка data рядом с программой (перенос на другой ПК)."""
+    import sys
+
+    if getattr(sys, "frozen", False):
+        from core.paths import bundle_dir
+
+        return bundle_dir() / "data"
+    return Path.home() / ".training_constructor"
+
+
+DATA_DIR = _default_data_dir()
 PLANS_DIR = DATA_DIR / "plans"
 HISTORY_DIR = DATA_DIR / "history"
 AUTOSAVE_FILE = DATA_DIR / "autosave.tplan"

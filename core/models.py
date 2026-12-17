@@ -94,6 +94,30 @@ CYCLE_TYPE_COLORS: Dict[CycleType, str] = {
 # Спортсмены группы (для публикации на сайт)
 # ──────────────────────────────────────────────────────────────────────────
 
+ATHLETE_GENDER_MALE = "male"
+ATHLETE_GENDER_FEMALE = "female"
+ATHLETE_GENDER_LABELS: Dict[str, str] = {
+    "": "Не указан",
+    ATHLETE_GENDER_MALE: "Мальчик",
+    ATHLETE_GENDER_FEMALE: "Девочка",
+}
+
+
+@dataclass
+class AthleteGroup:
+    """Подгруппа спортсmenов в плане (как коллекция в библиотеке)."""
+
+    id: str = field(default_factory=new_id)
+    title: str = "Группа"
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "title": self.title}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "AthleteGroup":
+        return cls(id=d.get("id", new_id()), title=d.get("title", "Группа"))
+
+
 @dataclass
 class AthleteProfile:
     """Профиль спортсмена в рамках одного тренировочного плана / группы."""
@@ -101,13 +125,20 @@ class AthleteProfile:
     id: str = field(default_factory=new_id)
     display_name: str = ""
     login: str = ""
+    gender: str = ""
+    group_ids: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "id": self.id,
             "display_name": self.display_name,
             "login": self.login,
         }
+        if self.gender:
+            data["gender"] = self.gender
+        if self.group_ids:
+            data["group_ids"] = list(self.group_ids)
+        return data
 
     @classmethod
     def from_dict(cls, d: dict) -> "AthleteProfile":
@@ -115,15 +146,23 @@ class AthleteProfile:
             id=d.get("id", new_id()),
             display_name=d.get("display_name", ""),
             login=d.get("login", ""),
+            gender=d.get("gender", ""),
+            group_ids=list(d.get("group_ids", [])),
         )
 
 
-def is_assigned_to_athlete(assigned_to_all: bool,
-                           assigned_athlete_ids: List[str],
-                           athlete_id: str) -> bool:
-    if assigned_to_all:
+def exercise_visible_to_athlete(plan: "TrainingPlan", element, athlete_id: str) -> bool:
+    if element.assigned_to_all:
         return True
-    return athlete_id in assigned_athlete_ids
+    if athlete_id in element.assigned_athlete_ids:
+        return True
+    athlete = plan.athlete_by_id(athlete_id)
+    if athlete is None:
+        return False
+    group_ids = set(getattr(element, "assigned_group_ids", []) or [])
+    if group_ids & set(athlete.group_ids):
+        return True
+    return False
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -169,6 +208,7 @@ class Exercise:
     scheduled_date: Optional[str] = None  # YYYY-MM-DD, день внутри микроцикла
     assigned_to_all: bool = True
     assigned_athlete_ids: List[str] = field(default_factory=list)
+    assigned_group_ids: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         data = {
@@ -195,6 +235,8 @@ class Exercise:
             data["assigned_to_all"] = False
         if self.assigned_athlete_ids:
             data["assigned_athlete_ids"] = list(self.assigned_athlete_ids)
+        if self.assigned_group_ids:
+            data["assigned_group_ids"] = list(self.assigned_group_ids)
         return data
 
     @classmethod
@@ -220,11 +262,11 @@ class Exercise:
             scheduled_date=d.get("scheduled_date"),
             assigned_to_all=d.get("assigned_to_all", True),
             assigned_athlete_ids=list(d.get("assigned_athlete_ids", [])),
+            assigned_group_ids=list(d.get("assigned_group_ids", [])),
         )
 
-    def visible_to_athlete(self, athlete_id: str) -> bool:
-        return is_assigned_to_athlete(
-            self.assigned_to_all, self.assigned_athlete_ids, athlete_id)
+    def visible_to_athlete(self, plan: "TrainingPlan", athlete_id: str) -> bool:
+        return exercise_visible_to_athlete(plan, self, athlete_id)
 
     def subtitle(self) -> str:
         parts: List[str] = []
@@ -256,6 +298,7 @@ class Workout:
     start_date: Optional[str] = None  # YYYY-MM-DD
     assigned_to_all: bool = True
     assigned_athlete_ids: List[str] = field(default_factory=list)
+    assigned_group_ids: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         data = {
@@ -275,6 +318,8 @@ class Workout:
             data["assigned_to_all"] = False
         if self.assigned_athlete_ids:
             data["assigned_athlete_ids"] = list(self.assigned_athlete_ids)
+        if self.assigned_group_ids:
+            data["assigned_group_ids"] = list(self.assigned_group_ids)
         return data
 
     @classmethod
@@ -293,11 +338,11 @@ class Workout:
             start_date=d.get("start_date"),
             assigned_to_all=d.get("assigned_to_all", True),
             assigned_athlete_ids=list(d.get("assigned_athlete_ids", [])),
+            assigned_group_ids=list(d.get("assigned_group_ids", [])),
         )
 
-    def visible_to_athlete(self, athlete_id: str) -> bool:
-        return is_assigned_to_athlete(
-            self.assigned_to_all, self.assigned_athlete_ids, athlete_id)
+    def visible_to_athlete(self, plan: "TrainingPlan", athlete_id: str) -> bool:
+        return exercise_visible_to_athlete(plan, self, athlete_id)
 
     def subtitle(self) -> str:
         return f"{len(self.exercises)} упр. · {self.workout_type.value}"
@@ -634,10 +679,12 @@ class TrainingPlan:
 
     def __init__(self, annual: Optional[AnnualPlan] = None,
                  plan_start_date: Optional[str] = None,
-                 athletes: Optional[List[AthleteProfile]] = None):
+                 athletes: Optional[List[AthleteProfile]] = None,
+                 athlete_groups: Optional[List[AthleteGroup]] = None):
         self.annual: AnnualPlan = annual or AnnualPlan()
         self.plan_start_date: Optional[str] = plan_start_date
         self.athletes: List[AthleteProfile] = list(athletes or [])
+        self.athlete_groups: List[AthleteGroup] = list(athlete_groups or [])
         self._by_id: Dict[str, object] = {}
         self._parent: Dict[str, Optional[str]] = {}
         self.reindex()
@@ -750,16 +797,20 @@ class TrainingPlan:
             data["plan_start_date"] = self.plan_start_date
         if self.athletes:
             data["athletes"] = [a.to_dict() for a in self.athletes]
+        if self.athlete_groups:
+            data["athlete_groups"] = [g.to_dict() for g in self.athlete_groups]
         return data
 
     @classmethod
     def from_dict(cls, d: dict) -> "TrainingPlan":
         annual = AnnualPlan.from_dict(d.get("annual", {}))
         athletes = [AthleteProfile.from_dict(a) for a in d.get("athletes", [])]
+        groups = [AthleteGroup.from_dict(g) for g in d.get("athlete_groups", [])]
         return cls(
             annual=annual,
             plan_start_date=d.get("plan_start_date"),
             athletes=athletes,
+            athlete_groups=groups,
         )
 
     def athlete_by_id(self, athlete_id: str) -> Optional[AthleteProfile]:
@@ -790,6 +841,135 @@ class TrainingPlan:
                 seen[key] = athlete.id
         return dupes
 
+    def _login_taken(self, login: str, except_id: Optional[str] = None) -> bool:
+        key = login.strip().lower()
+        if not key:
+            return True
+        for athlete in self.athletes:
+            if except_id and athlete.id == except_id:
+                continue
+            if athlete.login.strip().lower() == key:
+                return True
+        return False
+
+    def athlete_group_by_id(self, group_id: str) -> Optional[AthleteGroup]:
+        for group in self.athlete_groups:
+            if group.id == group_id:
+                return group
+        return None
+
+    def add_athlete_group(self, title: str) -> AthleteGroup:
+        group = AthleteGroup(title=title.strip() or "Группа")
+        self.athlete_groups.append(group)
+        return group
+
+    def rename_athlete_group(self, group_id: str, title: str) -> bool:
+        group = self.athlete_group_by_id(group_id)
+        if group is None:
+            return False
+        group.title = title.strip() or group.title
+        return True
+
+    def remove_athlete_group(self, group_id: str) -> bool:
+        if self.athlete_group_by_id(group_id) is None:
+            return False
+        self.athlete_groups = [g for g in self.athlete_groups if g.id != group_id]
+        for athlete in self.athletes:
+            athlete.group_ids = [gid for gid in athlete.group_ids if gid != group_id]
+        self._purge_assigned_group_id(group_id)
+        return True
+
+    def _purge_assigned_group_id(self, group_id: str) -> None:
+        for ex in iter_exercises(self):
+            if group_id in ex.assigned_group_ids:
+                ex.assigned_group_ids = [
+                    gid for gid in ex.assigned_group_ids if gid != group_id
+                ]
+        for element in self._by_id.values():
+            if isinstance(element, Workout):
+                if group_id in element.assigned_group_ids:
+                    element.assigned_group_ids = [
+                        gid for gid in element.assigned_group_ids if gid != group_id
+                    ]
+
+    def add_athlete(self, display_name: str, login: str,
+                    group_ids: Optional[List[str]] = None) -> Optional[AthleteProfile]:
+        login = login.strip()
+        if not login or self._login_taken(login):
+            return None
+        ids = [gid for gid in (group_ids or []) if self.athlete_group_by_id(gid)]
+        athlete = AthleteProfile(
+            display_name=display_name.strip() or login,
+            login=login,
+            group_ids=ids,
+        )
+        self.athletes.append(athlete)
+        return athlete
+
+    def update_athlete(self, athlete_id: str, display_name: str,
+                       login: str, *, gender: Optional[str] = None,
+                       group_ids: Optional[List[str]] = None) -> bool:
+        athlete = self.athlete_by_id(athlete_id)
+        if athlete is None:
+            return False
+        login = login.strip()
+        if not login or self._login_taken(login, except_id=athlete_id):
+            return False
+        athlete.display_name = display_name.strip() or login
+        athlete.login = login
+        if gender is not None:
+            athlete.gender = gender if gender in ("", ATHLETE_GENDER_MALE,
+                                                  ATHLETE_GENDER_FEMALE) else ""
+        if group_ids is not None:
+            athlete.group_ids = [
+                gid for gid in group_ids if self.athlete_group_by_id(gid)
+            ]
+        return True
+
+    def add_athlete_to_group(self, athlete_id: str, group_id: str) -> bool:
+        athlete = self.athlete_by_id(athlete_id)
+        if athlete is None or self.athlete_group_by_id(group_id) is None:
+            return False
+        if group_id not in athlete.group_ids:
+            athlete.group_ids.append(group_id)
+        return True
+
+    def remove_athlete_from_group(self, athlete_id: str, group_id: str) -> bool:
+        athlete = self.athlete_by_id(athlete_id)
+        if athlete is None:
+            return False
+        athlete.group_ids = [gid for gid in athlete.group_ids if gid != group_id]
+        return True
+
+    def find_athletes_by_query(self, query: str) -> List[AthleteProfile]:
+        key = query.strip().lower()
+        if not key:
+            return list(self.athletes)
+        out: List[AthleteProfile] = []
+        for athlete in self.athletes:
+            hay = f"{athlete.display_name} {athlete.login}".lower()
+            if key in hay:
+                out.append(athlete)
+        return out
+
+    def remove_athlete(self, athlete_id: str) -> bool:
+        if self.athlete_by_id(athlete_id) is None:
+            return False
+        self.athletes = [a for a in self.athletes if a.id != athlete_id]
+        for ex in iter_exercises(self):
+            if athlete_id in ex.assigned_athlete_ids:
+                ex.assigned_athlete_ids = [
+                    aid for aid in ex.assigned_athlete_ids if aid != athlete_id
+                ]
+        for element in self._by_id.values():
+            if isinstance(element, Workout):
+                if athlete_id in element.assigned_athlete_ids:
+                    element.assigned_athlete_ids = [
+                        aid for aid in element.assigned_athlete_ids
+                        if aid != athlete_id
+                    ]
+        return True
+
 
 # ──────────────────────────────────────────────────────────────────────────
 # Вспомогательные функции
@@ -809,8 +989,8 @@ def iter_exercises(plan: TrainingPlan) -> Iterator[Exercise]:
 
 
 def exercises_for_athlete(plan: TrainingPlan, athlete_id: str) -> List[Exercise]:
-    """Упражнения, назначенные спортсмену (для всех или в assigned_athlete_ids)."""
-    return [ex for ex in iter_exercises(plan) if ex.visible_to_athlete(athlete_id)]
+    """Упражнения, видимые спортсmenу (вся группа / подгруппы / персонально)."""
+    return [ex for ex in iter_exercises(plan) if ex.visible_to_athlete(plan, athlete_id)]
 
 
 def _enum_from_value(enum_cls, value, default):

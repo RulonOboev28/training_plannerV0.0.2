@@ -83,6 +83,49 @@ QFrame#group {
     border-radius: 10px;
 }
 
+QTabWidget#assignment_tabs::pane {
+    background-color: #f0f1fb;
+    border: 1px solid #d2d6f0;
+    border-radius: 10px;
+    top: -1px;
+    padding: 4px;
+}
+
+QTabWidget#assignment_tabs QTabBar::tab {
+    background-color: #e4e6f8;
+    color: #4a51a8;
+    border: 1px solid #d2d6f0;
+    border-bottom: none;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding: 6px 16px;
+    margin-right: 4px;
+}
+
+QTabWidget#assignment_tabs QTabBar::tab:selected {
+    background-color: #f0f1fb;
+    color: #2a3080;
+}
+
+QPushButton#assignment_pick {
+    background-color: #e8eafc;
+    color: #3a4090;
+    border: 1px solid #c8ccf0;
+    border-radius: 8px;
+    padding: 8px 12px;
+    text-align: left;
+}
+
+QPushButton#assignment_pick:hover {
+    background-color: #dce0f8;
+}
+
+QListWidget#assignment_picker_list {
+    background-color: #f8f9ff;
+    border: 1px solid #d2d6f0;
+    border-radius: 8px;
+}
+
 QFrame#properties_panel QLineEdit,
 QFrame#properties_panel QDateEdit,
 QFrame#properties_panel QSpinBox,

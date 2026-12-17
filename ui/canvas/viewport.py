@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 from core.calendar_map import build_day_index, parse_plan_start
 
 from PyQt6.QtCore import (
-    QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal,
+    QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal,
 )
 from PyQt6.QtGui import QBrush, QColor, QImage, QPainter
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView, QMenu
@@ -179,6 +179,14 @@ class CanvasView(QGraphicsView):
         self._scope_focus.clear()
         self._reset_history()
         self._render()
+        QTimer.singleShot(0, self._refresh_connections_after_layout)
+
+    def _refresh_connections_after_layout(self) -> None:
+        """После load/render Qt иногда откладывает позиции — стрелки пересчитываем ещё раз."""
+        if not self._connections:
+            return
+        self._refresh_connections()
+        self._scene.update()
 
     def _first_of_level(self, level: HierarchyLevel):
         node = self.plan.annual
@@ -256,12 +264,20 @@ class CanvasView(QGraphicsView):
         self.viewport_changed.emit()
 
     def _auto_layout_children(self, children: List) -> None:
+        """Стартовая полоска только для полностью «пустых» координат (новый план).
+
+        При автосохранении не трогаем смешанные или уже расставленные позиции —
+        иначе ломаются auto_down / auto_wrap после восстановления сессии.
+        """
+        if not children:
+            return
+        if any(c.pos_x != 0.0 or c.pos_y != 0.0 for c in children):
+            return
         slot = 0.0
         for c in children:
-            if c.pos_x == 0.0 and c.pos_y == 0.0:
-                c.pos_x = slot
-                c.pos_y = 0.0
-            slot = max(slot, c.pos_x) + nodes.TILE_W + TILE_GAP
+            c.pos_x = slot
+            c.pos_y = 0.0
+            slot += nodes.TILE_W + TILE_GAP
 
     def _refresh_connections(self) -> None:
         node_list = list(self._nodes.values())

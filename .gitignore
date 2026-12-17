@@ -15,6 +15,17 @@ dist/
 .venv/
 venv/
 env/
+server/.venv/
+
+# Secrets and local DB (never commit)
+.env
+.env.*
+!.env.example
+!**/.env.example
+!**/.env.production.example
+server/.env
+*.db
+*.db-journal
 
 # IDE
 .idea/
